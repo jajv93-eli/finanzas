@@ -1,6 +1,6 @@
-// Mis Gastos — service worker: solo cachea la app (nunca datos ni llamadas a Google)
-const CACHE = 'misgastos-v1';
-const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+// Mis Finanzas — service worker: solo cachea la app (nunca datos ni llamadas a Google)
+const CACHE = 'misfinanzas-v2';
+const SHELL = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png', './favicon.svg', './config.js'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
