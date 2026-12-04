@@ -132,6 +132,12 @@ table.t th{color:var(--muted);font-weight:600;font-size:12px}
 .filters{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px}
 .pill{font-size:12px;padding:3px 8px;border-radius:8px;background:#eef3f0;color:var(--brand2)}
 .pill.warn{background:#fbefd9;color:var(--warn)}
+.erow{display:flex;gap:10px;align-items:flex-start;padding:10px 2px;border-bottom:1px solid var(--line);cursor:pointer}
+.erow:last-child{border-bottom:0}
+.erow input{width:20px;height:20px;margin-top:2px;accent-color:var(--brand2);flex:none}
+.erow .mid{flex:1;min-width:0}.erow .t{font-weight:600;font-size:14px}.erow .s{font-size:12px;color:var(--muted)}
+select.mini{margin-top:6px;border:1px solid var(--line);border-radius:8px;padding:4px 6px;font-size:12px;background:#fff;max-width:100%}
+.chips.wrap{flex-wrap:wrap;overflow:visible}
 .menu button{display:flex;align-items:center;gap:12px;width:100%;border:0;background:#fff;border-radius:14px;padding:14px;margin-bottom:8px;text-align:left;cursor:pointer;box-shadow:var(--shadow)}
 .menu button span{font-size:24px}
 .menu button b{display:block}
@@ -164,7 +170,7 @@ table.t th{color:var(--muted);font-weight:600;font-size:12px}
     <button data-tab="home" class="on"><span>🏠</span>Inicio</button>
     <button data-tab="movs"><span>📋</span>Movimientos</button>
     <button class="fab" id="fab"><span>📷</span></button>
-    <button data-tab="cards"><span>💳</span>Tarjetas</button>
+    <button data-tab="cuentas"><span>💼</span>Cuentas</button>
     <button data-tab="stats"><span>📊</span>Resumen</button>
   </nav>
 </div>
@@ -173,6 +179,7 @@ table.t th{color:var(--muted);font-weight:600;font-size:12px}
 <input type="file" id="inGal" accept="image/*,application/pdf" class="hidden">
 <input type="file" id="inXml" accept=".xml,text/xml,application/xml" multiple class="hidden">
 <input type="file" id="inIng" accept="image/*,application/pdf" class="hidden">
+<input type="file" id="inEdo" accept="application/pdf,image/*" class="hidden">
 <div id="modal"></div>
 
 <script src="config.js"></script>
@@ -193,12 +200,15 @@ const DRV = 'https://www.googleapis.com/drive/v3/files';
 const APP_KEY = 'misgastos';
 
 const HEAD = {
-  Gastos: ['id','fecha_registro','fecha_compra','hora','establecimiento','categoria','total','subtotal','iva','ieps','propina','descuento','metodo','tarjeta_id','tarjeta_terminacion','tarjeta_marca','msi','promocion','folio','rfc','uuid_cfdi','conceptos','notas','foto_url','fuente'],
+  Gastos: ['id','fecha_registro','fecha_compra','hora','establecimiento','categoria','total','subtotal','iva','ieps','propina','descuento','metodo','tarjeta_id','tarjeta_terminacion','tarjeta_marca','msi','promocion','folio','rfc','uuid_cfdi','conceptos','notas','foto_url','fuente','canal','estado_id'],
   Ingresos: ['id','fecha_registro','fecha_pago','tipo','emisor','rfc_emisor','periodo_inicio','periodo_fin','percepciones','deducciones','isr','imss','neto','uuid_cfdi','detalle','notas','fuente'],
   Tarjetas: ['id','alias','banco','tipo','marca','ultimos4','dia_corte','dia_pago','limite','color','activa'],
-  Reglas: ['clave','categoria','tarjeta_id','veces','actualizado']
+  Reglas: ['clave','categoria','tarjeta_id','veces','actualizado'],
+  Estados: ['id','fecha_registro','tarjeta_id','tipo','banco','periodo_inicio','periodo_fin','fecha_corte','fecha_limite_pago','pago_minimo','pago_no_intereses','saldo','limite','movimientos','importados','archivo_url'],
+  Inversiones: ['id','fecha_registro','nombre','tipo','instrumento','institucion','moneda','tasa_anual','fecha_vencimiento','liquidez','riesgo','ticker','activa','notas'],
+  MovInversion: ['id','fecha_registro','inversion_id','fecha','tipo','monto','notas']
 };
-const NUMF = new Set(['total','subtotal','iva','ieps','propina','descuento','msi','percepciones','deducciones','isr','imss','neto','dia_corte','dia_pago','limite','veces']);
+const NUMF = new Set(['total','subtotal','iva','ieps','propina','descuento','msi','percepciones','deducciones','isr','imss','neto','dia_corte','dia_pago','limite','veces','pago_minimo','pago_no_intereses','saldo','movimientos','importados','tasa_anual','monto']);
 
 const CATS = [
   ['Súper y despensa','🛒'],['Restaurantes y café','🍽️'],['Gasolina y transporte','⛽'],
@@ -215,7 +225,7 @@ const ING_TIPOS = [['nomina','Nómina'],['honorarios','Honorarios'],['transferen
 
 const MXN = new Intl.NumberFormat('es-MX',{style:'currency',currency:'MXN'});
 const S = { token:null, tokenExp:0, email:'', name:'', isAdmin:false, ssId:null, sheetIds:{}, heads:{},
-            data:{Gastos:[],Ingresos:[],Tarjetas:[],Reglas:[]}, tab:'home', month:null,
+            data:{Gastos:[],Ingresos:[],Tarjetas:[],Reglas:[],Estados:[],Inversiones:[],MovInversion:[]}, cuentasSeg:'tarjetas', tab:'home', month:null,
             movFilter:{tipo:'todos',tarjeta:'',cat:'',q:''}, statsProrate:false };
 
 /* ---------------- utilidades ---------------- */
@@ -323,19 +333,23 @@ async function ensureSpreadsheet(){
   }
 }
 const colL = n=>{ let s=''; n++; while(n>0){ const m=(n-1)%26; s=String.fromCharCode(65+m)+s; n=Math.floor((n-1)/26);} return s; };
-function rowToObj(head,row){ const o={}; head.forEach((h,i)=>{ let v=row[i]; if(v===undefined) v=''; if(NUMF.has(h)) v=v===''?0:num(v); else if(/^fecha|periodo_/.test(h)) v=toYmd(v); else v=String(v); o[h]=v; }); return o; }
+function rowToObj(head,row){ const o={}; head.forEach((h,i)=>{ let v=row[i]; if(v===undefined) v=''; if(NUMF.has(h)) v=v===''?0:num(v); else if(h!=='fecha_registro'&&/^fecha|periodo_/.test(h)) v=toYmd(v); else v=String(v); o[h]=v; }); return o; }
 function objToRow(head,o){ return head.map(h=>{ const v=o[h]; if(v==null) return ''; if(typeof v==='object') return JSON.stringify(v); return NUMF.has(h)?r2(v):v; }); }
 async function putRange(range,values){ return gfetch(`${SH}${S.ssId}/values/${encodeURIComponent(range)}?valueInputOption=RAW`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({values})}); }
 
 async function loadAll(){
   const names=Object.keys(HEAD);
-  const qs=names.map(n=>'ranges='+encodeURIComponent(n+'!A1:Z')).join('&');
+  const qs=names.map(n=>'ranges='+encodeURIComponent(n+'!A1:AZ')).join('&');
   const d=await gfetch(`${SH}${S.ssId}/values:batchGet?${qs}&valueRenderOption=UNFORMATTED_VALUE`);
+  const fixes=[];
   d.valueRanges.forEach((vr,i)=>{
-    const n=names[i], rows=vr.values||[], head=(rows[0]&&rows[0].length)?rows[0].map(String):HEAD[n];
+    const n=names[i], rows=vr.values||[]; let head=(rows[0]&&rows[0].length)?rows[0].map(String):HEAD[n];
+    const missing=HEAD[n].filter(h=>!head.includes(h));
+    if(missing.length){ head=head.concat(missing); fixes.push(putRange(`${n}!A1`,[head])); }
     S.heads[n]=head;
     S.data[n]=rows.slice(1).filter(r=>r[0]!==undefined&&r[0]!=='').map(r=>rowToObj(head,r));
   });
+  if(fixes.length) await Promise.all(fixes);
   saveCache();
 }
 function saveCache(){ try{ localStorage.setItem('mg_cache_'+S.email,JSON.stringify(S.data)); }catch(e){} }
@@ -458,7 +472,11 @@ function cardSummary(card){
     return {g,mensual:num(g.total)/n,restantes:n-paid,n};
   }).filter(x=>x.restantes>0);
   const mesGasto=S.data.Gastos.filter(g=>g.tarjeta_id===card.id&&monthKey(g.fecha_compra)===S.month).reduce((a,g)=>a+num(g.total),0);
-  return {openCut,lastCut,prevCut,due:dueFor(lastCut,P),closed:statementAmount(card,lastCut),open:statementAmount(card,openCut),msi,mesGasto};
+  const due=dueFor(lastCut,P), closed=statementAmount(card,lastCut);
+  const stmt=S.data.Estados.filter(e=>e.tarjeta_id===card.id&&e.fecha_corte&&dayDiff(e.fecha_corte,ymd(lastCut))<=4).sort((a,b)=>b.fecha_corte.localeCompare(a.fecha_corte))[0]||null;
+  const payNoInt=stmt&&num(stmt.pago_no_intereses)?num(stmt.pago_no_intereses):closed;
+  const dueReal=stmt&&stmt.fecha_limite_pago?parseYmd(stmt.fecha_limite_pago):due;
+  return {openCut,lastCut,prevCut,due:dueReal,closed,payNoInt,stmt,open:statementAmount(card,openCut),msi,mesGasto};
 }
 
 /* ---------------- totales ---------------- */
@@ -470,7 +488,8 @@ function monthTotals(k,prorate=false){
     else if(monthKey(g.fecha_compra)===k) gastos+=num(g.total);
   }
   const ingresos=S.data.Ingresos.filter(i=>monthKey(i.fecha_pago)===k).reduce((a,i)=>a+num(i.neto),0);
-  return {gastos:r2(gastos),ingresos:r2(ingresos),balance:r2(ingresos-gastos),ahorro:ingresos>0?(ingresos-gastos)/ingresos:null};
+  const invertido=S.data.MovInversion.filter(m=>monthKey(m.fecha)===k).reduce((a,m)=>a+(m.tipo==='aportacion'?num(m.monto):m.tipo==='retiro'?-num(m.monto):0),0);
+  return {gastos:r2(gastos),ingresos:r2(ingresos),balance:r2(ingresos-gastos),invertido:r2(invertido),disponible:r2(ingresos-gastos-invertido),ahorro:ingresos>0?(ingresos-gastos)/ingresos:null};
 }
 function msiCommitments(months=6){
   const now=miKey(ymd(new Date()).slice(0,7)), out=[];
@@ -483,9 +502,9 @@ function msiCommitments(months=6){
 /* =====================================================================
    VISTAS
    ===================================================================== */
-function setTab(t){ S.tab=t; $$('#tabs button[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t)); render(); window.scrollTo(0,0); }
+function setTab(t){ S.tab=t; $$('#tabs button[data-tab]').forEach(b=>b.classList.toggle('on',b.dataset.tab===t||(t==='cards'&&b.dataset.tab==='cuentas'))); render(); window.scrollTo(0,0); }
 function render(){
-  const v={home:vHome,movs:vMovs,cards:vCards,stats:vStats,admin:vAdmin}[S.tab]||vHome;
+  const v={home:vHome,movs:vMovs,cuentas:vCuentas,cards:vCuentas,stats:vStats,admin:vAdmin}[S.tab]||vHome;
   $('#main').innerHTML=v(); bindView();
 }
 const monthNav = ()=>`<div class="monthnav"><button data-mnav="-1">‹</button><b>${esc(monthName(S.month))}</b><button data-mnav="1">›</button></div>`;
@@ -498,21 +517,21 @@ function vHome(){
   <div class="kpis">
     <div class="kpi in"><small>Ingresos</small><div class="num">${money(t.ingresos)}</div></div>
     <div class="kpi out"><small>Gastos</small><div class="num">${money(t.gastos)}</div></div>
-    <div class="kpi"><small>Balance</small><div class="num" style="color:${t.balance>=0?'var(--in)':'var(--out)'}">${money(t.balance)}</div></div>
-    <div class="kpi"><small>Ahorro</small><div class="num">${t.ahorro==null?'—':Math.round(t.ahorro*100)+'%'}</div></div>
+    <div class="kpi"><small>A inversión</small><div class="num">${money(t.invertido)}</div></div>
+    <div class="kpi"><small>Disponible</small><div class="num" style="color:${t.disponible>=0?'var(--in)':'var(--out)'}">${money(t.disponible)}</div></div>
   </div>
   <div class="quick">
     <button data-act="cam"><span>📷</span>Ticket</button>
     <button data-act="gal"><span>🖼️</span>Galería</button>
     <button data-act="manual"><span>✍️</span>Manual</button>
-    <button data-act="xml"><span>📄</span>XML</button>
+    <button data-act="edo"><span>📑</span>Estado</button>
     <button data-act="ing"><span>💰</span>Ingreso</button>
   </div>
   ${credit.length?`<div class="card"><h3>Pagos de tarjetas</h3><div class="list">${credit.map(c=>{const s=cardSummary(c);return `
-    <div class="row" data-goto="cards"><div class="ico" style="background:${esc(c.color)};color:#fff">💳</div>
+    <div class="row" data-goto="cuentas"><div class="ico" style="background:${esc(c.color)};color:#fff">💳</div>
     <div class="mid"><div class="t">${esc(c.alias)} <span class="tag">•${esc(c.ultimos4)}</span></div>
     <div class="s">Pagar antes del ${esc(shortDate(ymd(s.due)))} · corte ${esc(shortDate(ymd(s.lastCut)))}</div></div>
-    <div class="amt num">${money(s.closed)}</div></div>`;}).join('')}</div></div>`:''}
+    <div class="amt num">${money(s.payNoInt)}</div></div>`;}).join('')}</div></div>`:''}
   <div class="card"><h3>Últimos movimientos</h3><div class="list">${movs.length?movs.map(movRow).join(''):'<div class="empty">Aún no hay registros. Toca 📷 para escanear tu primer ticket.</div>'}</div></div>`;
 }
 
@@ -528,7 +547,7 @@ function movRow(m){
   const x=m.o, c=cardById(x.tarjeta_id);
   const sub=[shortDate(x.fecha_compra), x.categoria, c?`${c.alias} •${c.ultimos4}`:(x.metodo||'')].filter(Boolean).join(' · ');
   return `<div class="row" data-edit-g="${esc(x.id)}"><div class="ico">${CAT_ICON[x.categoria]||'🧾'}</div>
-    <div class="mid"><div class="t">${esc(x.establecimiento||'Gasto')}${num(x.msi)>1?` <span class="tag">${num(x.msi)} MSI</span>`:''}</div><div class="s">${esc(sub)}</div></div>
+    <div class="mid"><div class="t">${esc(x.establecimiento||'Gasto')}${num(x.msi)>1?` <span class="tag">${num(x.msi)} MSI</span>`:''}${x.canal==='en_linea'?' <span class="tag">🌐</span>':''}${x.fuente==='estado'?' <span class="tag">📑</span>':''}</div><div class="s">${esc(sub)}</div></div>
     <div class="amt out num">-${money(x.total)}</div></div>`;
 }
 
@@ -561,15 +580,16 @@ function vCards(){
     <div class="a">${esc(c.alias)}</div><div class="b">${esc(c.banco)} · ${c.tipo==='credito'?'Crédito':'Débito'} · ${esc(c.marca)}</div>
     <div class="n">•••• ${esc(c.ultimos4)}</div>
     <div class="ccbody">${isCredit(c)?`
-      <div class="l"><span>Último corte (${esc(shortDate(ymd(s.lastCut)))})</span><b class="num">${money(s.closed)}</b></div>
+      <div class="l"><span>${s.stmt?'Pago para no generar intereses':'Último corte'} (${esc(shortDate(ymd(s.lastCut)))})</span><b class="num">${money(s.payNoInt)}</b></div>
+      ${s.stmt&&num(s.stmt.pago_minimo)?`<div class="l"><span>Pago mínimo</span><span class="num">${money(s.stmt.pago_minimo)}</span></div>`:''}
       <div class="l"><span>Pagar antes del</span><b>${esc(shortDate(ymd(s.due)))}</b></div>
       <div class="l"><span>Periodo actual (corta ${esc(shortDate(ymd(s.openCut)))})</span><b class="num">${money(s.open)}</b></div>
       ${num(c.limite)?`<div class="l"><span>Límite</span><span class="num">${money(c.limite)}</span></div>`:''}
       ${s.msi.length?`<div style="margin-top:6px;font-weight:600">Meses sin intereses activos</div>${s.msi.map(x=>`<div class="l"><span>${esc(x.g.establecimiento)} <span class="tag">${x.restantes}/${x.n}</span></span><span class="num">${money(x.mensual)}/mes</span></div>`).join('')}`:''}
       `:`<div class="l"><span>Gastado en ${esc(monthName(S.month))}</span><b class="num">${money(s.mesGasto)}</b></div>`}
-      <div class="hint" style="margin-top:6px">Estimado con tus registros · toca para editar</div>
+      <div class="hint" style="margin-top:6px">${s&&s.stmt?'📑 Según tu estado de cuenta':'Estimado con tus registros'} · toca para editar</div>
     </div></div>`; }).join('')}
-  <button class="btn pri" style="width:100%" data-act="newcard">＋ Agregar tarjeta</button>`;
+  <div class="grid2"><button class="btn sec" data-act="edo">📑 Subir estado de cuenta</button><button class="btn pri" data-act="newcard">＋ Agregar tarjeta</button></div>`;
 }
 
 function vStats(){
@@ -598,6 +618,7 @@ function vStats(){
     <div class="ccbody" style="margin-top:8px;background:#f7f5f0">
       <div class="l"><span>Ahorro promedio</span><b>${avgSave==null?'—':Math.round(avgSave*100)+'%'}</b></div>
       <div class="l"><span>Meses con balance positivo</span><b>${positives} de ${withInc.length||0}</b></div>
+      <div class="l"><span>Enviado a inversión (6 meses)</span><b class="num">${money(hist.reduce((a,h)=>a+h.invertido,0))}</b></div>
       <div class="l"><span>Comprometido en MSI (próx. 6 meses)</span><b class="num">${money(msi.reduce((a,m)=>a+m.v,0))}</b></div>
     </div>
     ${msi.some(m=>m.v>0)?`<div class="items" style="margin-top:8px">${msi.map(m=>`<div><span>${esc(monthName(m.k))}</span><span class="num">${money(m.v)}</span></div>`).join('')}</div>`:''}
@@ -628,9 +649,9 @@ function vAdmin(){
     <div class="hint warn" style="margin-top:8px">Mientras la app esté en modo de prueba, también agrega este correo como <b>usuario de prueba</b> en Google Cloud (Pantalla de consentimiento OAuth).</div>
   </div>
   <div class="card"><h3>Métricas de uso</h3><div class="hint" style="margin-bottom:6px">Solo conteos de uso. El administrador no puede ver gastos ni ingresos de nadie.</div>
-  <div style="overflow-x:auto"><table class="t"><tr><th>Usuario</th><th>Accesos</th><th>Tickets IA (mes)</th><th>Ingresos IA (mes)</th><th>Gastos (mes)</th><th>IA hoy</th><th>Último uso</th></tr>
+  <div style="overflow-x:auto"><table class="t"><tr><th>Usuario</th><th>Accesos</th><th>Tickets IA (mes)</th><th>Ingresos IA (mes)</th><th>Estados IA (mes)</th><th>Gastos (mes)</th><th>IA hoy</th><th>Último uso</th></tr>
   ${users.map(u=>{ const x=m[u]||{}, mes=x.mes||{}, tot=x.total||{}; const today=new Date().toLocaleDateString('en-CA',{timeZone:'America/Mexico_City'});
-     return `<tr><td>${esc(u.split('@')[0])}</td><td>${tot.login||0}</td><td>${mes.ocr_ticket||0}</td><td>${mes.ocr_ingreso||0}</td><td>${mes.gasto_guardado||0}</td><td>${x.hoyClave===today?(x.hoy||0):0}</td><td>${x.ultimo?esc(new Date(x.ultimo).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'})):'—'}</td></tr>`; }).join('')}
+     return `<tr><td>${esc(u.split('@')[0])}</td><td>${tot.login||0}</td><td>${mes.ocr_ticket||0}</td><td>${mes.ocr_ingreso||0}</td><td>${mes.ocr_estado||0}</td><td>${mes.gasto_guardado||0}</td><td>${x.hoyClave===today?(x.hoy||0):0}</td><td>${x.ultimo?esc(new Date(x.ultimo).toLocaleString('es-MX',{dateStyle:'short',timeStyle:'short'})):'—'}</td></tr>`; }).join('')}
   </table></div></div>`;
 }
 async function loadAdmin(){ try{ adminData=await proxy('admin_list'); }catch(e){ adminData={users:[],metrics:{}}; toast(e.message); } if(S.tab==='admin') render(); }
@@ -640,8 +661,10 @@ function bindView(){
   $$('[data-act]').forEach(b=>b.onclick=()=>action(b.dataset.act));
   $$('[data-edit-g]').forEach(r=>r.onclick=()=>{ const g=S.data.Gastos.find(x=>x.id===r.dataset.editG); g&&openGasto({...g},{edit:true}); });
   $$('[data-edit-i]').forEach(r=>r.onclick=()=>{ const i=S.data.Ingresos.find(x=>x.id===r.dataset.editI); i&&openIngreso({...i},{edit:true}); });
-  $$('[data-goto]').forEach(r=>r.onclick=()=>setTab(r.dataset.goto));
+  $$('[data-goto]').forEach(r=>r.onclick=()=>{ if(r.dataset.goto==='cuentas') S.cuentasSeg='tarjetas'; setTab(r.dataset.goto); });
   $$('[data-card]').forEach(c=>c.onclick=()=>openCard({...cardById(c.dataset.card)}));
+  $$('[data-cseg]').forEach(b=>b.onclick=()=>{ S.cuentasSeg=b.dataset.cseg; render(); });
+  $$('[data-inv]').forEach(r=>r.onclick=()=>openInvDetail(r.dataset.inv));
   $$('[data-mf]').forEach(b=>b.onclick=()=>{ S.movFilter.tipo=b.dataset.mf; render(); });
   $$('[data-pr]').forEach(b=>b.onclick=()=>{ S.statsProrate=b.dataset.pr==='1'; render(); });
   const fT=$('#fTar'); if(fT) fT.onchange=()=>{ S.movFilter.tarjeta=fT.value; render(); };
@@ -671,6 +694,8 @@ function action(a){
   if(a==='ing') return openIngresoMenu();
   if(a==='manual') return openGasto(newGasto(),{});
   if(a==='newcard') return openCard({});
+  if(a==='edo') return $('#inEdo').click();
+  if(a==='newinv') return openInv({});
 }
 function openFabMenu(){
   modal(`<div class="hd"><h2>Registrar</h2><button class="x" data-close>✕</button></div><div class="bd menu">
@@ -679,6 +704,8 @@ function openFabMenu(){
     <button data-m="manual"><span>✍️</span><div><b>Gasto manual</b><small>Sin ticket, en segundos</small></div></button>
     <button data-m="xml"><span>📄</span><div><b>XML (CFDI)</b><small>Recibo de nómina o factura de compra</small></div></button>
     <button data-m="ing"><span>💰</span><div><b>Ingreso</b><small>Foto/PDF de nómina, depósito o manual</small></div></button>
+    <button data-m="edo"><span>📑</span><div><b>Estado de cuenta</b><small>PDF de tarjeta de crédito o débito: MSI, cortes y compras</small></div></button>
+    <button data-m="newinv"><span>📈</span><div><b>Inversión</b><small>Nueva inversión o aportación</small></div></button>
   </div>`);
   $$('#modal [data-m]').forEach(b=>b.onclick=()=>{ const m=b.dataset.m; closeModal(); action(m); });
 }
@@ -996,6 +1023,321 @@ function openCard(c,{after}={}){
     if(!confirm('¿Eliminar tarjeta?')) return; try{ await deleteObj('Tarjetas',T.id); closeModal(); render(); }catch(e){ toast(e.message); } };
 }
 
+/* =====================================================================
+   ESTADOS DE CUENTA (crédito y débito)
+   ===================================================================== */
+let E=null;
+const CLASE_LBL={compra:'Compra',compra_en_linea:'Compra en línea',domiciliacion:'Domiciliación',transferencia:'Transferencia',retiro_efectivo:'Retiro de efectivo',comision_interes:'Comisión / interés',pago_tarjeta:'Pago a tarjeta',deposito:'Depósito',nomina:'Nómina',otro:'Otro'};
+const IMPORT_DEFAULT=new Set(['compra','compra_en_linea','domiciliacion','comision_interes','otro']);
+const dayDiff=(a,b)=>Math.abs((parseYmd(a)-parseYmd(b))/864e5);
+
+async function handleEstadoFile(file){
+  if(!file) return;
+  if(!navigator.onLine) return toast('Necesitas conexión para leer el estado de cuenta');
+  modal(`<div class="hd"><h2>Estado de cuenta</h2><button class="x" data-close>✕</button></div><div class="bd">
+    <div class="status"><div class="ico">📑</div><div class="msg" id="eMsg"><span class="spin"></span>Leyendo tu estado de cuenta con IA… puede tardar hasta un minuto.</div></div>
+    <div class="hint" style="margin-top:10px">🔒 No se guardan tu nombre, domicilio, CLABE ni números completos de tarjeta o cuenta.</div></div>`);
+  try{
+    const {blob,mime}=await prepImage(file);
+    if(blob.size>10*1024*1024) throw new Error('El archivo pesa más de 10 MB');
+    const fileP=savePhotos()?uploadPhoto(blob,`estado_${ymd(new Date())}_${uid()}.${mime==='application/pdf'?'pdf':'jpg'}`).catch(()=>''):Promise.resolve('');
+    const res=(await proxy('ocr',{kind:'estado',mime,data:await toB64(blob)})).result;
+    if(!res||res.es_valido===false) throw new Error('No parece un estado de cuenta');
+    openEstadoReview(res,fileP);
+  }catch(e){ const m=$('#eMsg'); if(m) m.innerHTML='⚠️ '+esc(e.message)+'<div class="hint">Si tu PDF tiene contraseña, ábrelo y usa Imprimir → Guardar como PDF para quitarla.</div>'; }
+}
+function openEstadoReview(res,fileP){
+  const tipo=String(res.tipo_cuenta).toLowerCase().startsWith('cred')?'credito':'debito';
+  const term=String(res.terminacion||'').replace(/\D/g,'').slice(-4);
+  const card=S.data.Tarjetas.find(t=>t.ultimos4===term&&t.activa!=='no')||null;
+  E={res,tipo,term,card_id:card?.id||'',fileP,updateCard:true};
+  buildEstadoItems(); renderEstado();
+}
+function buildEstadoItems(){
+  const used=new Set(), cardId=E.card_id;
+  E.items=(E.res.movimientos||[]).filter(m=>!m.es_msi&&num(m.monto)>0).map((m,i)=>{
+    const it={i,fecha:toYmd(m.fecha),desc:(m.comercio||m.descripcion||'Movimiento').trim(),raw:(m.descripcion||'').trim(),monto:r2(m.monto),
+      tipo:String(m.tipo).toLowerCase()==='abono'?'abono':'cargo',clase:CLASE_LBL[m.clase]?m.clase:'otro',canal:m.clase==='compra_en_linea'?'en_linea':''};
+    if(it.tipo==='cargo'){
+      const match=S.data.Gastos.find(g=>!used.has(g.id)&&(!g.tarjeta_id||!cardId||g.tarjeta_id===cardId)&&num(g.msi)<2&&Math.abs(num(g.total)-it.monto)<0.01&&g.fecha_compra&&dayDiff(g.fecha_compra,it.fecha)<=4);
+      if(match){ used.add(match.id); it.status='registrado'; } else it.status='nuevo';
+      it.checked=it.status==='nuevo'&&IMPORT_DEFAULT.has(it.clase);
+      const r=ruleFor(it.desc); it.categoria=r?.categoria||(CAT_ICON[m.categoria_sugerida]?m.categoria_sugerida:'Otros');
+    } else {
+      const match=S.data.Ingresos.find(x=>!used.has(x.id)&&Math.abs(num(x.neto)-it.monto)<1&&dayDiff(x.fecha_pago,it.fecha)<=4);
+      if(match){ used.add(match.id); it.status='registrado'; } else it.status='nuevo';
+      it.checked=false;
+    }
+    return it;
+  });
+  const fc=toYmd(E.res.fecha_corte)||toYmd(E.res.periodo_fin);
+  E.msi=(E.tipo==='credito'?(E.res.msi||[]):[]).filter(x=>num(x.monto_original)>0||num(x.mensualidad)>0).map((x,i)=>{
+    const n=Math.round(num(x.total_mensualidades))||0, cur=Math.max(1,Math.round(num(x.mensualidad_actual))||1);
+    const total=r2(num(x.monto_original)||num(x.mensualidad)*n);
+    let fecha=toYmd(x.fecha_compra);
+    if(!fecha&&fc){ const d=parseYmd(fc); fecha=ymd(new Date(d.getFullYear(),d.getMonth()-(cur-1),Math.min(d.getDate(),28)-1)); }
+    const match=S.data.Gastos.find(g=>!used.has(g.id)&&(!cardId||g.tarjeta_id===cardId)&&num(g.msi)>1&&Math.abs(num(g.total)-total)<=1);
+    if(match) used.add(match.id);
+    const it={i,desc:(x.descripcion||'Compra a meses').trim(),fecha,total,n,cur,mensual:r2(num(x.mensualidad)||total/Math.max(1,n)),pendiente:r2(x.saldo_pendiente),status:match?'registrado':'nuevo'};
+    it.checked=!match&&n>1; const r=ruleFor(it.desc); it.categoria=r?.categoria||'Otros';
+    return it;
+  });
+}
+function estadoRow(it,kind){
+  const isAbono=kind==='mov'&&it.tipo==='abono';
+  const sub=kind==='msi'?`Compra ${shortDate(it.fecha)} · mensualidad ${it.cur}/${it.n} · ${money(it.mensual)}/mes`:`${shortDate(it.fecha)} · ${CLASE_LBL[it.clase]}`;
+  const showCat=it.status==='nuevo'&&!isAbono;
+  return `<label class="erow"><input type="checkbox" data-ck="${kind}:${it.i}" ${it.checked?'checked':''} ${it.status==='registrado'?'disabled':''}>
+    <div class="mid"><div class="t">${esc(it.desc)}${it.canal==='en_linea'?' <span class="tag">🌐 en línea</span>':''}${it.status==='registrado'?' <span class="tag">✓ ya registrado</span>':''}</div>
+    <div class="s">${esc(sub)}</div>
+    ${showCat?`<select class="mini" data-cat="${kind}:${it.i}">${CATS.map(([c,ic])=>`<option value="${esc(c)}" ${c===it.categoria?'selected':''}>${ic} ${esc(c)}</option>`).join('')}</select>`:''}</div>
+    <div class="amt num ${isAbono?'in':'out'}">${isAbono?'+':''}${money(kind==='msi'?it.total:it.monto)}</div></label>`;
+}
+function estadoCount(){ return E.items.filter(i=>i.checked).length+E.msi.filter(m=>m.checked).length; }
+function renderEstado(){
+  const r=E.res, card=cardById(E.card_id), isC=E.tipo==='credito';
+  const cards=S.data.Tarjetas.filter(t=>t.activa!=='no');
+  const nuevos=E.items.filter(i=>i.tipo==='cargo'&&i.status==='nuevo');
+  const abonos=E.items.filter(i=>i.tipo==='abono'&&i.status==='nuevo');
+  const regs=E.items.filter(i=>i.status==='registrado').concat(E.msi.filter(m=>m.status==='registrado'));
+  const msiNew=E.msi.filter(m=>m.status==='nuevo');
+  const fc=toYmd(r.fecha_corte), fl=toYmd(r.fecha_limite_pago);
+  const newCorte=fc?parseYmd(fc).getDate():0, newPago=fl?parseYmd(fl).getDate():0;
+  const cardDiff=card&&isC&&((newCorte&&num(card.dia_corte)!==newCorte)||(newPago&&num(card.dia_pago)!==newPago)||(num(r.limite_credito)&&num(card.limite)!==r2(r.limite_credito)));
+  const prev=card&&S.data.Estados.find(x=>x.tarjeta_id===card.id&&((fc&&x.fecha_corte===fc)||(!fc&&x.periodo_fin===toYmd(r.periodo_fin))));
+  const sec=(title,list,kind,note='')=>list.length?`<label class="f" style="font-weight:600;color:var(--ink)">${title} (${list.length})</label>${note}<div class="card" style="padding:2px 12px">${list.map(x=>estadoRow(x,kind)).join('')}</div>`:'';
+  modal(`<div class="hd"><h2>Estado de cuenta</h2><button class="x" data-close>✕</button></div><div class="bd">
+    <div class="card"><div class="ccbody" style="margin:0;padding:0">
+      <div class="l"><b>${esc(r.banco||'Banco')} · ${isC?'Crédito':'Débito'}${E.term?' •'+esc(E.term):''}</b><span>${esc(shortDate(toYmd(r.periodo_inicio)))} – ${esc(shortDate(toYmd(r.periodo_fin)||fc))}</span></div>
+      ${isC?`${fc?`<div class="l"><span>Fecha de corte</span><b>${esc(shortDate(fc))}</b></div>`:''}
+      ${fl?`<div class="l"><span>Pagar antes del</span><b>${esc(shortDate(fl))}</b></div>`:''}
+      ${num(r.pago_no_intereses)?`<div class="l"><span>Pago para no generar intereses</span><b class="num">${money(r.pago_no_intereses)}</b></div>`:''}
+      ${num(r.pago_minimo)?`<div class="l"><span>Pago mínimo</span><span class="num">${money(r.pago_minimo)}</span></div>`:''}`:''}
+      ${num(r.saldo_corte)?`<div class="l"><span>${isC?'Saldo al corte':'Saldo final'}</span><span class="num">${money(r.saldo_corte)}</span></div>`:''}
+    </div></div>
+    ${prev?`<div class="hint warn">Ya importaste este estado el ${esc(shortDate(toYmd(prev.fecha_registro)))}. Lo que ya está registrado aparece marcado y no se duplica.</div>`:''}
+    <label class="f">${isC?'Tarjeta':'Tarjeta o cuenta'}</label>
+    ${cards.length?chips('ecard',cards.map(t=>[t.id,`${esc(t.alias)} •${esc(t.ultimos4)}`]),E.card_id,'<button type="button" class="chip add" id="eNewCard">＋</button>'):''}
+    ${!card?`<div class="hint warn">${E.term?`No tienes registrada la terminación <b>${esc(E.term)}</b>. `:''}Elígela arriba o <a href="#" id="eAddCard">agrégala con los datos del estado</a>.</div>`:''}
+    ${cardDiff?`<label class="erow" style="border:0"><input type="checkbox" id="eUpd" ${E.updateCard?'checked':''}><div class="mid"><div class="t" style="white-space:normal">Actualizar tarjeta: corte día ${newCorte||card.dia_corte}, pago día ${newPago||card.dia_pago}${num(r.limite_credito)?`, límite ${money(r.limite_credito)}`:''}</div></div></label>`:''}
+    ${card?`
+    ${sec('Compras a meses sin intereses',msiNew,'msi','<div class="hint">Se registran por el monto original; la app reparte las mensualidades en tus cortes.</div>')}
+    ${sec('Cargos nuevos',nuevos,'mov','<div class="hint">Desmarqué pagos a tarjeta, transferencias y retiros para no contarlos doble. Márcalos si sí son gasto.</div>')}
+    ${sec(isC?'Abonos y pagos':'Depósitos (importar como ingreso)',abonos,'mov')}
+    ${regs.length?`<details class="more"><summary>Ya registrados (${regs.length})</summary>${regs.map(x=>estadoRow(x,x.n?'msi':'mov')).join('')}</details>`:''}
+    ${!nuevos.length&&!msiNew.length&&!abonos.length?'<div class="empty">Todo lo de este estado ya está registrado ✓</div>':''}`:''}
+  </div><div class="ft"><button class="btn sec" data-close>Cancelar</button><button class="btn pri" id="eImp" ${card?'':'disabled'}>Importar (${estadoCount()})</button></div>`);
+  const box=$('#modal [data-chips="ecard"]');
+  if(box) box.onclick=e=>{ const b=e.target.closest('.chip'); if(!b||b.classList.contains('add')) return; E.card_id=b.dataset.v; buildEstadoItems(); renderEstado(); };
+  const add=ev=>{ ev&&ev.preventDefault(); openCard({alias:[r.banco,r.producto].filter(Boolean).join(' ').slice(0,30),banco:r.banco||'',tipo:E.tipo,ultimos4:E.term,
+      dia_corte:newCorte||'',dia_pago:newPago||'',limite:num(r.limite_credito)||''},{after:c=>{ E.card_id=c.id; buildEstadoItems(); renderEstado(); }}); };
+  ['#eAddCard','#eNewCard'].forEach(s=>{ const a=$(s); if(a) a.onclick=add; });
+  const up=$('#eUpd'); if(up) up.onchange=()=>{ E.updateCard=up.checked; };
+  $$('#modal [data-ck]').forEach(c=>c.onchange=()=>{ const [k,i]=c.dataset.ck.split(':'); const it=(k==='msi'?E.msi:E.items).find(x=>x.i===+i); it.checked=c.checked; $('#eImp').textContent=`Importar (${estadoCount()})`; });
+  $$('#modal [data-cat]').forEach(sl=>sl.onchange=()=>{ const [k,i]=sl.dataset.cat.split(':'); (k==='msi'?E.msi:E.items).find(x=>x.i===+i).categoria=sl.value; });
+  $('#eImp').onclick=importEstado;
+}
+async function appendMany(sheet,objs){
+  if(!objs.length) return;
+  const head=S.heads[sheet]||HEAD[sheet];
+  await rawAppend(sheet,objs.map(o=>objToRow(head,o)));
+  S.data[sheet].push(...objs); saveCache();
+}
+async function importEstado(){
+  const card=cardById(E.card_id); if(!card) return toast('Elige o agrega la tarjeta');
+  if(!navigator.onLine) return toast('Necesitas conexión');
+  const btn=$('#eImp'); btn.disabled=true; btn.innerHTML='<span class="spin"></span>Importando';
+  try{
+    const r=E.res, isC=E.tipo==='credito', estId=uid(), now=new Date().toISOString();
+    const archivo=await E.fileP;
+    const fc=toYmd(r.fecha_corte), fl=toYmd(r.fecha_limite_pago);
+    if(isC&&E.updateCard&&$('#eUpd')){ const nc={...card}; if(fc) nc.dia_corte=parseYmd(fc).getDate(); if(fl) nc.dia_pago=parseYmd(fl).getDate(); if(num(r.limite_credito)) nc.limite=r2(r.limite_credito); await updateObj('Tarjetas',nc); }
+    const base={...newGasto(),fecha_registro:now,hora:'',tarjeta_id:card.id,tarjeta_terminacion:card.ultimos4,tarjeta_marca:card.marca,fuente:'estado',estado_id:estId};
+    const rows=[];
+    E.msi.filter(x=>x.checked).forEach(m=>rows.push({...base,id:uid(),fecha_compra:m.fecha,establecimiento:m.desc,categoria:m.categoria,total:m.total,metodo:'tarjeta',msi:m.n,canal:'',notas:`Del estado de cuenta: mensualidad ${m.cur} de ${m.n}`}));
+    E.items.filter(x=>x.checked&&x.tipo==='cargo').forEach(it=>rows.push({...base,id:uid(),fecha_compra:it.fecha,establecimiento:it.desc,categoria:it.categoria,total:it.monto,msi:0,canal:it.canal,
+      metodo:it.clase==='retiro_efectivo'?'efectivo':it.clase==='transferencia'?'transferencia':'tarjeta',notas:it.raw&&it.raw!==it.desc?it.raw:''}));
+    const ings=E.items.filter(x=>x.checked&&x.tipo==='abono').map(it=>({...newIngreso(),id:uid(),fecha_registro:now,fecha_pago:it.fecha,
+      tipo:it.clase==='nomina'?'nomina':it.clase==='transferencia'?'transferencia':'otro',emisor:it.desc,neto:it.monto,notas:'Del estado de cuenta',fuente:'estado'}));
+    await appendMany('Gastos',rows); await appendMany('Ingresos',ings);
+    await appendObj('Estados',{id:estId,fecha_registro:now,tarjeta_id:card.id,tipo:E.tipo,banco:r.banco||card.banco,periodo_inicio:toYmd(r.periodo_inicio),periodo_fin:toYmd(r.periodo_fin),
+      fecha_corte:fc,fecha_limite_pago:fl,pago_minimo:r2(r.pago_minimo),pago_no_intereses:r2(r.pago_no_intereses),saldo:r2(r.saldo_corte),limite:r2(r.limite_credito),
+      movimientos:(r.movimientos||[]).length,importados:rows.length+ings.length,archivo_url:archivo||''});
+    track('estado_importado');
+    closeModal(); toast(`Importé ${rows.length} gasto(s)${ings.length?` y ${ings.length} ingreso(s)`:''} ✓`,3500); render();
+  }catch(e){ btn.disabled=false; btn.textContent=`Importar (${estadoCount()})`; toast(e.message,4500); }
+}
+
+/* =====================================================================
+   INVERSIONES
+   ===================================================================== */
+const INV_TIPOS=[
+ {k:'ahorro',l:'Cuenta de ahorro / rendimiento',i:'🏦',riesgo:'bajo',liq:'diaria',tasa:true,opts:['Cuenta con rendimiento diario','Apartado / cajita','Cuenta de ahorro tradicional'],inst:['Nu','Mercado Pago','Hey Banco','Klar','Stori','Openbank','BBVA','Banorte','Santander']},
+ {k:'gubernamental',l:'Deuda gubernamental (Cetes)',i:'🏛️',riesgo:'bajo',liq:'vencimiento',tasa:true,opts:['CETES 28 días','CETES 91 días','CETES 182 días','CETES 364 días','BONDDIA','Bonos M','Udibonos','Bondes'],inst:['CETESdirecto','GBM','Kuspit','Actinver']},
+ {k:'plazo',l:'Pagaré / plazo fijo',i:'📜',riesgo:'bajo',liq:'vencimiento',tasa:true,opts:['Pagaré bancario','Inversión a plazo fijo','Certificado de depósito'],inst:['BBVA','Banorte','Santander','Banamex','Supertasas','Kubo Financiero','Finsus']},
+ {k:'fondo',l:'Fondo de inversión',i:'🧺',riesgo:'medio',liq:'variable',tasa:false,opts:['Fondo de deuda','Fondo de renta variable','Fondo mixto','Fondo en dólares'],inst:['GBM','Actinver','BBVA','Banorte','Santander','Fintual']},
+ {k:'bolsa',l:'Bolsa de valores',i:'📊',riesgo:'alto',liq:'variable',tasa:false,ticker:true,opts:['Acciones mexicanas (BMV/BIVA)','Acciones extranjeras (SIC)','ETF','FIBRAs'],inst:['GBM','Bursanet','Kuspit','Actinver','Flink','Interactive Brokers']},
+ {k:'cripto',l:'Criptomonedas',i:'🪙',riesgo:'alto',liq:'variable',tasa:false,ticker:true,opts:['Bitcoin (BTC)','Ethereum (ETH)','Stablecoin (USDC/USDT)','Otra cripto'],inst:['Bitso','Binance','Coinbase','Kraken']},
+ {k:'retiro',l:'Retiro (Afore / PPR)',i:'🧓',riesgo:'medio',liq:'largo',tasa:false,opts:['Aportación voluntaria Afore','Plan Personal de Retiro (PPR)','Plan de pensiones de la empresa','Fondo de ahorro de la empresa'],inst:[]},
+ {k:'p2p',l:'Préstamos P2P / crowdfunding',i:'🤝',riesgo:'alto',liq:'vencimiento',tasa:true,opts:['Préstamos entre personas','Crowdfunding inmobiliario'],inst:['Yotepresto','Briq','100 Ladrillos','Doopla']},
+ {k:'otro',l:'Otro (inmueble, oro, negocio…)',i:'📦',riesgo:'medio',liq:'variable',tasa:false,opts:['Bien inmueble','Oro / metales','Negocio propio','Tanda / caja de ahorro'],inst:[]}
+];
+const INV_T=k=>INV_TIPOS.find(t=>t.k===k)||INV_TIPOS[INV_TIPOS.length-1];
+const LIQ=[['diaria','Disponible diario'],['vencimiento','Al vencimiento'],['variable','Variable (precio de mercado)'],['largo','Largo plazo / retiro']];
+const RIESGO=[['bajo','Bajo'],['medio','Medio'],['alto','Alto']];
+const RIESGO_COLOR={bajo:'#1f8a5b',medio:'#d39b2a',alto:'#c4473a'};
+const MOV_INV=[['aportacion','Aportación'],['retiro','Retiro'],['rendimiento','Rendimiento'],['valuacion','Actualización de valor']];
+
+function invMovs(id){ return S.data.MovInversion.filter(m=>m.inversion_id===id).sort((a,b)=>(a.fecha+a.fecha_registro).localeCompare(b.fecha+b.fecha_registro)); }
+function invCalc(inv){
+  const ms=invMovs(inv.id), r=num(inv.tasa_anual)/100, today=new Date();
+  const grow=(v,f)=>r>0?v*Math.pow(1+r,Math.max(0,(today-parseYmd(f))/864e5)/365):v;
+  let aportado=0; ms.forEach(m=>{ if(m.tipo==='aportacion') aportado+=num(m.monto); if(m.tipo==='retiro') aportado-=num(m.monto); });
+  let li=-1; ms.forEach((m,i)=>{ if(m.tipo==='valuacion') li=i; });
+  let valor=li>=0?grow(num(ms[li].monto),ms[li].fecha):0;
+  for(let i=li+1;i<ms.length;i++){ const m=ms[i]; if(m.tipo==='valuacion') continue; valor+=(m.tipo==='retiro'?-1:1)*grow(num(m.monto),m.fecha); }
+  const estimado=r>0&&!(li>=0&&ms[li].fecha===ymd(today)&&li===ms.length-1);
+  return {valor:r2(valor),aportado:r2(aportado),ganancia:r2(valor-aportado),pct:aportado>0?(valor-aportado)/aportado:null,estimado,ms};
+}
+function vCuentas(){
+  const seg=S.cuentasSeg||'tarjetas';
+  return `<div class="seg"><button data-cseg="tarjetas" class="${seg==='tarjetas'?'on':''}">💳 Tarjetas</button><button data-cseg="inv" class="${seg==='inv'?'on':''}">📈 Inversiones</button></div>${seg==='inv'?vInv():vCards()}`;
+}
+function vInv(){
+  const all=S.data.Inversiones, invs=all.filter(x=>x.activa!=='no'), cerradas=all.filter(x=>x.activa==='no');
+  if(!all.length) return `<div class="card" style="text-align:center;padding:22px 16px"><div style="font-size:34px">📈</div><h3 style="margin-top:6px">Lleva el control de tus inversiones</h3>
+    <div class="hint" style="margin-bottom:14px">Cuentas de ahorro, Cetes, pagarés, fondos, bolsa, cripto, Afore/PPR y más. Registra cuánto aportas y la app te dice dónde está tu dinero y cuánto ha crecido.</div>
+    <button class="btn pri" style="width:100%" data-act="newinv">＋ Agregar mi primera inversión</button></div>`;
+  const calc=invs.map(x=>({x,c:invCalc(x)}));
+  const valor=calc.reduce((a,{c})=>a+c.valor,0), aportado=calc.reduce((a,{c})=>a+c.aportado,0), gan=valor-aportado;
+  const byT={}; calc.forEach(({x,c})=>byT[x.tipo]=(byT[x.tipo]||0)+c.valor);
+  const tipos=Object.entries(byT).sort((a,b)=>b[1]-a[1]);
+  const byR={bajo:0,medio:0,alto:0}; calc.forEach(({x,c})=>byR[x.riesgo in byR?x.riesgo:'medio']+=Math.max(0,c.valor));
+  const totR=Math.max(1,byR.bajo+byR.medio+byR.alto);
+  const byL={}; calc.forEach(({x,c})=>byL[x.liquidez||'variable']=(byL[x.liquidez||'variable']||0)+c.valor);
+  const mt=monthTotals(S.month);
+  return `<div class="kpis">
+    <div class="kpi"><small>Valor actual</small><div class="num">${money(valor)}</div></div>
+    <div class="kpi"><small>Aportado</small><div class="num">${money(aportado)}</div></div>
+    <div class="kpi"><small>Ganancia</small><div class="num" style="color:${gan>=0?'var(--in)':'var(--out)'}">${gan>=0?'+':''}${money(gan)}</div></div>
+    <div class="kpi"><small>Invertido en ${esc(monthName(S.month).split(' ')[0].toLowerCase())}</small><div class="num">${money(mt.invertido)}</div></div>
+  </div>
+  <div class="card"><h3>¿Dónde está tu dinero?</h3>${tipos.map(([k,v])=>{ const T=INV_T(k); return `<div class="bar"><div class="lb"><span>${T.i} ${esc(T.l)}</span><b class="num">${money(v)} · ${valor>0?Math.round(v/valor*100):0}%</b></div><div class="tr"><div class="fl" style="width:${valor>0?(Math.max(0,v)/valor*100).toFixed(1):0}%"></div></div></div>`; }).join('')}</div>
+  <div class="card"><h3>Riesgo y liquidez</h3>
+    <div style="display:flex;height:12px;border-radius:7px;overflow:hidden;background:#eee9df">${RIESGO.map(([k])=>byR[k]?`<div style="width:${(byR[k]/totR*100).toFixed(1)}%;background:${RIESGO_COLOR[k]}"></div>`:'').join('')}</div>
+    <div class="items" style="margin-top:8px">${RIESGO.map(([k,l])=>`<div><span><span style="color:${RIESGO_COLOR[k]}">■</span> Riesgo ${l.toLowerCase()}</span><span class="num">${money(byR[k])} · ${Math.round(byR[k]/totR*100)}%</span></div>`).join('')}</div>
+    <div class="items" style="margin-top:8px">${LIQ.filter(([k])=>byL[k]).map(([k,l])=>`<div><span>💧 ${esc(l)}</span><span class="num">${money(byL[k])}</span></div>`).join('')}</div>
+  </div>
+  <div class="card"><h3>Mis inversiones</h3><div class="list">${calc.sort((a,b)=>b.c.valor-a.c.valor).map(({x,c})=>{ const T=INV_T(x.tipo); return `
+    <div class="row" data-inv="${esc(x.id)}"><div class="ico">${T.i}</div>
+    <div class="mid"><div class="t">${esc(x.nombre)}</div><div class="s">${esc([x.institucion,(LIQ.find(l=>l[0]===x.liquidez)||[,''])[1]].filter(Boolean).join(' · '))} <span class="tag" style="color:${RIESGO_COLOR[x.riesgo]||'#555'}">riesgo ${esc(x.riesgo||'medio')}</span></div></div>
+    <div style="text-align:right"><div class="amt num">${money(c.valor)}${c.estimado?'<span class="hint">*</span>':''}</div><div class="s num" style="font-size:12px;color:${c.ganancia>=0?'var(--in)':'var(--out)'}">${c.ganancia>=0?'+':''}${money(c.ganancia)}${c.pct!=null?` (${(c.pct*100).toFixed(1)}%)`:''}</div></div></div>`; }).join('')}</div>
+    ${calc.some(({c})=>c.estimado)?'<div class="hint" style="margin-top:6px">* Valor estimado con la tasa anual que registraste. Usa “Actualizar valor” para ajustarlo al saldo real.</div>':''}</div>
+  ${cerradas.length?`<details class="more" style="margin-bottom:12px"><summary>Liquidadas (${cerradas.length})</summary><div class="list">${cerradas.map(x=>`<div class="row" data-inv="${esc(x.id)}"><div class="ico">${INV_T(x.tipo).i}</div><div class="mid"><div class="t">${esc(x.nombre)}</div><div class="s">${esc(x.institucion)}</div></div></div>`).join('')}</div></details>`:''}
+  <button class="btn pri" style="width:100%" data-act="newinv">＋ Nueva inversión</button>`;
+}
+let V=null;
+function openInv(x={}){
+  V={nombre:'',tipo:'',instrumento:'',institucion:'',moneda:'MXN',tasa_anual:'',fecha_vencimiento:'',liquidez:'',riesgo:'',ticker:'',activa:'si',notas:'',...x,_monto:'',_fecha:ymd(new Date()),_isNew:!x.id};
+  renderInvForm();
+}
+function renderInvForm(){
+  const T=INV_TIPOS.find(t=>t.k===V.tipo), isNew=V._isNew;
+  modal(`<div class="hd"><h2>${isNew?'Nueva inversión':'Editar inversión'}</h2><button class="x" data-close>✕</button></div><div class="bd">
+    <label class="f">¿En qué inviertes?</label>
+    <div class="chips wrap" data-chips="tipo">${INV_TIPOS.map(t=>`<button type="button" class="chip ${t.k===V.tipo?'on':''}" data-v="${t.k}">${t.i} ${esc(t.l)}</button>`).join('')}</div>
+    ${T?`
+    <label class="f">Instrumento</label>${chips('instrumento',T.opts.map(o=>[o,esc(o)]),V.instrumento)}
+    <label class="f">Institución / plataforma</label><input class="in" data-f="institucion" list="dlInst" placeholder="${esc(T.inst[0]?'Ej. '+T.inst.slice(0,3).join(', '):'¿Dónde está?')}" value="${esc(V.institucion)}">
+    <datalist id="dlInst">${T.inst.map(i=>`<option value="${esc(i)}">`).join('')}</datalist>
+    <label class="f">Nombre para reconocerla (opcional)</label><input class="in" data-f="nombre" placeholder="${esc([V.instrumento||T.l,V.institucion].filter(Boolean).join(' · '))}" value="${esc(V.nombre)}">
+    ${isNew?`<div class="grid2"><div><label class="f">Monto inicial</label><input class="in num" style="font-weight:700;font-size:20px" data-f="_monto" inputmode="decimal" placeholder="$0.00" value="${esc(V._monto)}"></div>
+      <div><label class="f">Fecha</label><input class="in" type="date" data-f="_fecha" value="${esc(V._fecha)}"></div></div>`:''}
+    ${T.tasa?`<div class="grid2"><div><label class="f">Tasa anual (%)</label><input class="in num" data-f="tasa_anual" inputmode="decimal" placeholder="Ej. 10.5" value="${esc(V.tasa_anual||'')}"></div>
+      <div><label class="f">Vencimiento (opcional)</label><input class="in" type="date" data-f="fecha_vencimiento" value="${esc(V.fecha_vencimiento)}"></div></div>
+      <div class="hint">Con la tasa estimo cuánto vale hoy. Puedes ajustarlo con el saldo real cuando quieras.</div>`:''}
+    ${T.ticker?`<label class="f">Clave / ticker (opcional)</label><input class="in" data-f="ticker" placeholder="Ej. VOO, WALMEX, BTC" value="${esc(V.ticker)}">`:''}
+    <label class="f">Moneda</label>${chips('moneda',[['MXN','MXN'],['USD','USD']],V.moneda)}
+    <label class="f">Liquidez</label>${chips('liquidez',LIQ,V.liquidez||T.liq)}
+    <label class="f">Riesgo</label>${chips('riesgo',RIESGO,V.riesgo||T.riesgo)}
+    ${isNew?'':`<label class="f">Estado</label>${chips('activa',[['si','Activa'],['no','Liquidada']],V.activa)}`}
+    <label class="f">Notas</label><textarea class="in" rows="2" data-f="notas">${esc(V.notas)}</textarea>
+    `:'<div class="hint" style="margin-top:10px">Elige el tipo para ver las opciones del mercado.</div>'}
+  </div><div class="ft">${isNew?'':'<button class="btn del" id="vDel">🗑</button>'}<button class="btn sec" data-close>Cancelar</button><button class="btn pri" id="vSave">Guardar</button></div>`);
+  $$('#modal [data-f]').forEach(i=>i.oninput=()=>{ V[i.dataset.f]=i.value; });
+  $$('#modal [data-chips]').forEach(box=>box.onclick=e=>{ const b=e.target.closest('.chip'); if(!b) return; const f=box.dataset.chips; V[f]=b.dataset.v;
+    if(f==='tipo'){ const t=INV_T(V.tipo); V.instrumento=''; V.liquidez=t.liq; V.riesgo=t.riesgo; return renderInvForm(); }
+    $$('.chip',box).forEach(x=>x.classList.toggle('on',x===b)); });
+  $('#vSave').onclick=saveInv;
+  const d=$('#vDel'); if(d) d.onclick=async()=>{
+    const ms=invMovs(V.id);
+    if(!confirm(ms.length?`¿Eliminar esta inversión y sus ${ms.length} movimiento(s)? Si ya la cerraste, mejor márcala como Liquidada para conservar el historial.`:'¿Eliminar esta inversión?')) return;
+    try{ for(const m of ms) await deleteObj('MovInversion',m.id); await deleteObj('Inversiones',V.id); closeModal(); toast('Inversión eliminada'); render(); }catch(e){ toast(e.message); } };
+}
+async function saveInv(){
+  const T=INV_TIPOS.find(t=>t.k===V.tipo); if(!T) return toast('Elige en qué inviertes');
+  const isNew=V._isNew, o={...V}; ['_monto','_fecha','_isNew'].forEach(k=>delete o[k]);
+  if(!o.nombre) o.nombre=[o.instrumento||T.l,o.institucion].filter(Boolean).join(' · ');
+  o.tasa_anual=num(o.tasa_anual); o.liquidez=o.liquidez||T.liq; o.riesgo=o.riesgo||T.riesgo;
+  if(isNew&&!(num(V._monto)>0)) return toast('Captura el monto inicial');
+  const btn=$('#vSave'); btn.disabled=true; btn.innerHTML='<span class="spin"></span>Guardando';
+  try{
+    if(isNew){ o.id=uid(); o.fecha_registro=new Date().toISOString(); await appendObj('Inversiones',o);
+      await appendObj('MovInversion',{id:uid(),fecha_registro:o.fecha_registro,inversion_id:o.id,fecha:V._fecha||ymd(new Date()),tipo:'aportacion',monto:r2(V._monto),notas:'Aportación inicial'}); track('inversion_creada'); }
+    else await updateObj('Inversiones',o);
+    closeModal(); toast(isNew?'Inversión registrada ✓':'Cambios guardados'); S.tab='cuentas'; S.cuentasSeg='inv'; setTab('cuentas');
+  }catch(e){ btn.disabled=false; btn.textContent='Guardar'; toast(e.message,4000); }
+}
+function openInvDetail(id){
+  const x=S.data.Inversiones.find(i=>i.id===id); if(!x) return;
+  const T=INV_T(x.tipo), c=invCalc(x);
+  const venc=x.fecha_vencimiento?Math.ceil((parseYmd(x.fecha_vencimiento)-new Date())/864e5):null;
+  modal(`<div class="hd"><h2>${T.i} ${esc(x.nombre)}</h2><button class="x" data-close>✕</button></div><div class="bd">
+    <div class="kpis" style="grid-template-columns:1fr 1fr 1fr">
+      <div class="kpi"><small>Valor${c.estimado?' (estimado)':''}</small><div class="num" style="font-size:17px">${money(c.valor)}</div></div>
+      <div class="kpi"><small>Aportado</small><div class="num" style="font-size:17px">${money(c.aportado)}</div></div>
+      <div class="kpi"><small>Ganancia</small><div class="num" style="font-size:17px;color:${c.ganancia>=0?'var(--in)':'var(--out)'}">${c.ganancia>=0?'+':''}${money(c.ganancia)}</div></div>
+    </div>
+    <div class="card"><div class="ccbody" style="margin:0;padding:0">
+      ${x.institucion?`<div class="l"><span>Institución</span><b>${esc(x.institucion)}</b></div>`:''}
+      ${x.instrumento?`<div class="l"><span>Instrumento</span><span>${esc(x.instrumento)}</span></div>`:''}
+      ${num(x.tasa_anual)?`<div class="l"><span>Tasa anual</span><span>${num(x.tasa_anual)}%</span></div>`:''}
+      ${venc!=null?`<div class="l"><span>Vence</span><span>${esc(shortDate(x.fecha_vencimiento))} · ${venc>0?`en ${venc} días`:'vencida'}</span></div>`:''}
+      ${x.ticker?`<div class="l"><span>Clave</span><span>${esc(x.ticker)}</span></div>`:''}
+      <div class="l"><span>Liquidez</span><span>${esc((LIQ.find(l=>l[0]===x.liquidez)||[,'—'])[1])}</span></div>
+      <div class="l"><span>Riesgo</span><span style="color:${RIESGO_COLOR[x.riesgo]||'inherit'};font-weight:600">${esc(x.riesgo||'medio')}</span></div>
+      ${c.pct!=null?`<div class="l"><span>Rendimiento acumulado</span><b>${(c.pct*100).toFixed(2)}%</b></div>`:''}
+    </div></div>
+    <div class="grid2" style="margin-bottom:12px">
+      <button class="btn sec" data-mi="aportacion">＋ Aportar</button><button class="btn sec" data-mi="retiro">− Retirar</button>
+      <button class="btn sec" data-mi="rendimiento">📈 Rendimiento</button><button class="btn sec" data-mi="valuacion">🔄 Actualizar valor</button>
+    </div>
+    <div class="card"><h3>Movimientos</h3><div class="list">${c.ms.slice().reverse().map(m=>`<div class="row" data-dm="${esc(m.id)}"><div class="mid"><div class="t">${esc((MOV_INV.find(t=>t[0]===m.tipo)||['',m.tipo])[1])}</div><div class="s">${esc(shortDate(m.fecha))}${m.notas?' · '+esc(m.notas):''}</div></div>
+      <div class="amt num ${m.tipo==='retiro'?'out':m.tipo==='valuacion'?'':'in'}">${m.tipo==='retiro'?'−':m.tipo==='valuacion'?'= ':'+'}${money(m.monto)}</div></div>`).join('')||'<div class="empty">Sin movimientos</div>'}</div>
+      <div class="hint">Toca un movimiento para eliminarlo.</div></div>
+  </div><div class="ft"><button class="btn sec" id="vEdit">Editar</button><button class="btn pri" data-close>Listo</button></div>`);
+  $$('#modal [data-mi]').forEach(b=>b.onclick=()=>openMovInv(x.id,b.dataset.mi));
+  $('#vEdit').onclick=()=>openInv({...x});
+  $$('#modal [data-dm]').forEach(r=>r.onclick=async()=>{ if(!confirm('¿Eliminar este movimiento?')) return; try{ await deleteObj('MovInversion',r.dataset.dm); openInvDetail(x.id); render(); }catch(e){ toast(e.message); } });
+}
+function openMovInv(id,tipo){
+  const x=S.data.Inversiones.find(i=>i.id===id); const c=invCalc(x);
+  const lbl={aportacion:'¿Cuánto aportaste?',retiro:'¿Cuánto retiraste?',rendimiento:'Rendimiento o interés recibido',valuacion:'Valor total hoy (el saldo que ves en tu app o estado)'}[tipo];
+  modal(`<div class="hd"><h2>${esc((MOV_INV.find(t=>t[0]===tipo)||['',''])[1])}</h2><button class="x" data-close>✕</button></div><div class="bd">
+    <label class="f">${lbl}</label><input class="in big num" id="miMonto" inputmode="decimal" placeholder="$0.00" value="${tipo==='valuacion'?c.valor:''}">
+    <label class="f">Fecha</label><input class="in" type="date" id="miFecha" value="${ymd(new Date())}">
+    <label class="f">Nota (opcional)</label><input class="in" id="miNota">
+    ${tipo==='rendimiento'&&num(x.tasa_anual)?'<div class="hint warn">Esta inversión ya estima su rendimiento con la tasa. Registra rendimientos solo si te los pagan aparte, o usa “Actualizar valor”.</div>':''}
+    ${tipo==='aportacion'?'<div class="hint">Las aportaciones cuentan como dinero que sale de tu mes hacia inversión (no como gasto).</div>':''}
+  </div><div class="ft"><button class="btn sec" id="miBack">Atrás</button><button class="btn pri" id="miSave">Guardar</button></div>`);
+  $('#miBack').onclick=()=>openInvDetail(id);
+  $('#miSave').onclick=async()=>{ const m=r2($('#miMonto').value); if(!(m>0)) return toast('Captura el monto');
+    if(tipo==='retiro'&&m>c.valor+0.01&&!confirm('El retiro es mayor al valor registrado. ¿Guardar de todos modos?')) return;
+    const b=$('#miSave'); b.disabled=true;
+    try{ await appendObj('MovInversion',{id:uid(),fecha_registro:new Date().toISOString(),inversion_id:id,fecha:$('#miFecha').value||ymd(new Date()),tipo,monto:m,notas:$('#miNota').value});
+      track('inversion_mov'); toast('Movimiento guardado ✓'); openInvDetail(id); render(); }catch(e){ b.disabled=false; toast(e.message); } };
+}
+
 /* ---------------- ajustes ---------------- */
 function openSettings(){
   modal(`<div class="hd"><h2>Ajustes</h2><button class="x" data-close>✕</button></div><div class="bd menu">
@@ -1003,7 +1345,7 @@ function openSettings(){
     <button id="sFotos"><span>🖼️</span><div><b>Guardar fotos de tickets: ${savePhotos()?'Sí':'No'}</b><small>En la carpeta privada “Mis Finanzas — Tickets” de tu Drive</small></div></button>
     ${S.isAdmin?'<button id="sAdmin"><span>🛡️</span><div><b>Administración</b><small>Alta de usuarios y métricas de uso</small></div></button>':''}
     <button id="sOut"><span>🚪</span><div><b>Cerrar sesión</b><small>${esc(S.email)}</small></div></button>
-    <div class="hint" style="text-align:center;margin-top:8px">Elijo Mis Finanzas v1.1 · tus datos solo viven en tu Drive</div></div>`);
+    <div class="hint" style="text-align:center;margin-top:8px">Elijo Mis Finanzas v1.2 · tus datos solo viven en tu Drive</div></div>`);
   $('#sSheet').onclick=()=>window.open('https://docs.google.com/spreadsheets/d/'+S.ssId,'_blank','noopener');
   $('#sFotos').onclick=()=>{ localStorage.setItem('mg_fotos',savePhotos()?'0':'1'); openSettings(); };
   const ad=$('#sAdmin'); if(ad) ad.onclick=()=>{ closeModal(); adminData=null; setTab('admin'); };
@@ -1058,6 +1400,7 @@ document.addEventListener('DOMContentLoaded',async()=>{
   $('#inCam').onchange=e=>{ handleTicketFile(e.target.files[0]); e.target.value=''; };
   $('#inGal').onchange=e=>{ handleTicketFile(e.target.files[0]); e.target.value=''; };
   $('#inIng').onchange=e=>{ handleIngresoFile(e.target.files[0]); e.target.value=''; };
+  $('#inEdo').onchange=e=>{ handleEstadoFile(e.target.files[0]); e.target.value=''; };
   $('#inXml').onchange=e=>{ handleXmlFiles([...e.target.files]); e.target.value=''; };
   window.addEventListener('online',()=>{ if(S.ssId) flushQueue(); });
   if('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
